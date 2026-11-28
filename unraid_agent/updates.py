@@ -37,7 +37,7 @@ required after upgrading. Leave out CI, translation, dependency-bump and documen
 unless they fix a security issue. Don't repeat the version numbers. If nothing notable changed, \
 give one bullet saying so.
 
-Reply with JSON only, no code fence: {"containers": {"<id>": ["bullet", ...]}, "action": "<one \
+Reply with JSON only, no code fence, keyed by each container's "id" field: {"containers": {"<id>": ["bullet", ...]}, "action": "<one \
 sentence: what the owner must do now, or Nothing to act on.>"}"""
 
 
@@ -138,7 +138,9 @@ def build_message(entries: list[tuple[dict, Notes]], summary: dict | None) -> Me
         if n.by_date and n.releases:
             kind += ", releases matched by date"
         note = " · ".join([kind] + [f"[{label}]({url})" for label, url in n.links])
-        lines = [str(b) for b in bullets.get(str(i)) or [] if str(b).strip()][:4]
+        # keyed by id as asked, though models sometimes key by container name
+        got = bullets.get(str(i)) or bullets.get(names) or next((bullets[k] for k in g["names"] if k in bullets), [])
+        lines = [str(b) for b in (got if isinstance(got, list) else [got]) if str(b).strip()][:4]
         if not lines:  # no LLM: name the releases and commits
             if n.releases:
                 lines.append("Releases: " + ", ".join(f"[{r['tag']}]({r['url']})" if r["url"] else r["tag"]

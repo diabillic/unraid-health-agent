@@ -125,7 +125,7 @@ Reference: [emaspa/unraidclaw](https://github.com/emaspa/unraidclaw) (built agai
 
 ## LLM diagnosis (OpenCode Go)
 
-With `OPENCODE_API_KEY` set, the issues marked "yes" above go to `OPENCODE_MODEL` (default `glm-5.2`).
+With `OPENCODE_API_KEY` set, the issues marked "yes" above go to `OPENCODE_MODEL` (default `glm-5.3`).
 The model may call only unraidclaw tools that are **both** on the agent's read-only allowlist
 (`escalate.py: READ_ONLY_TOOLS`) **and** annotated `readOnlyHint` by the server: health, array,
 parity, disks, Docker list/inspect/logs, VMs, shares, system, services, notifications, network,

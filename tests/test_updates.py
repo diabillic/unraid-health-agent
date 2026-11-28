@@ -288,6 +288,15 @@ def test_llm_summary_replaces_release_list(tmp_path):
     assert "Season protection" in llm.messages[1]["content"]
 
 
+def test_llm_bullets_keyed_by_container_name(tmp_path):
+    src = "https://github.com/o/app"
+    entry = ({"names": ["app"], "old": build("ghcr.io/o/app", "sha256:1"), "new": build("ghcr.io/o/app", "sha256:2")},
+             notes_for(FakeGitHub({"/repos/o/app/releases": [rel("1.1", "2026-11-27T00:00:00Z"), rel("1.0", "2026-11-01T00:00:00Z")]}),
+                       build("ghcr.io/o/app", "sha256:1", "1.0", "", src), build("ghcr.io/o/app", "sha256:2", "1.1", "", src)))
+    msg = updates.build_message([entry], {"containers": {"app": ["New dark mode."]}, "action": "Nothing to act on."})
+    assert msg.sections[0].lines == ["New dark mode."]
+
+
 def test_bad_llm_reply_falls_back(tmp_path):
     c = cfg(tmp_path, update_settle_minutes=0, opencode_api_key="x")
     state = State(c.state_path)

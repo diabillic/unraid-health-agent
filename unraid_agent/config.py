@@ -172,7 +172,7 @@ class Config:
     # LLM diagnosis via OpenCode Go
     opencode_api_key: str = ""
     server_notes: str = ""  # free text about this server, added to the diagnosis prompt
-    opencode_model: str = "glm-5.2"
+    opencode_model: str = "glm-5.3"
     opencode_base_url: str = "https://opencode.ai/inference/go/openai/v1"
     escalate_cooldown_hours: int = 24
 
@@ -253,7 +253,7 @@ class Config:
             userscripts_max_runtime_hours=_float("USERSCRIPTS_MAX_RUNTIME_HOURS", 12.0),
             opencode_api_key=os.environ.get("OPENCODE_API_KEY", "").strip(),
             server_notes=os.environ.get("SERVER_NOTES", "").strip(),
-            opencode_model=os.environ.get("OPENCODE_MODEL", "").strip() or "glm-5.2",
+            opencode_model=os.environ.get("OPENCODE_MODEL", "").strip() or "glm-5.3",
             opencode_base_url=os.environ.get("OPENCODE_BASE_URL", "").strip() or "https://opencode.ai/inference/go/openai/v1",
             escalate_cooldown_hours=_int("ESCALATE_COOLDOWN_HOURS", 24),
             bus_token=os.environ.get("AGENT_BUS_TOKEN", "").strip(),
