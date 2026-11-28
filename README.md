@@ -17,6 +17,7 @@ using **read-only** tools. It never changes the server.
 | Docker | autostart container not running; running → stopped since last cycle; unhealthy; restarting. Stops during a `DOCKER_QUIET_WINDOWS` window (e.g. a nightly appdata backup) don't alert; a container still down when the window ends does | yes |
 | CPU/board temperatures (via `UNRAID_API_KEY`) | a trusted sensor reaches its warning/critical limit and stays there for `TEMP_GRACE_MINUTES` (default 10), so a spike from a job that cools down doesn't alert. With checks every `INTERVAL_MINUTES`, the delay is the larger of the two. Trusted sensors (`TEMP_SENSORS=auto`, the default) are the ones Unraid's dashboard shows: the System Temp plugin's "CPU Temp" and "MB Temp". Without those labels, a built-in list covers CPU (k10temp/coretemp Tctl, Tccd, Package) and board (SYSTIN, CPUTIN, MB Temp) sensors; Super-I/O voltage inputs, fans, unconnected AUXTIN headers and TSI (a duplicate of Tctl) are ignored, and disks/NVMe are covered by the disk check. Limits are Unraid's, except that `CPU_TEMP_WARN`/`CPU_TEMP_CRIT` set the CPU's own: Unraid's API gives an AMD "CPU Temp" its generic 80/90°C, which a Ryzen passes under normal load | yes |
 | Container updates (via `UNRAID_API_KEY`, `DOCKER_UPDATES`) | an image update is available (once per container) | no |
+| What changed in updated containers (via `UNRAID_API_KEY`, `RELEASE_NOTES`) | a container is running a new image: one report per batch, with the release notes or OS package changes. See [Container update reports](#container-update-reports) | no (summarised by the LLM) |
 | UPS (NUT) | `upsmon` syslog events: on battery, battery low, communications lost, replace battery, forced shutdown. Unraid's API only reads apcupsd, so NUT isn't visible there | yes |
 | Docker image usage (via `UNRAID_API_KEY`) | a container's writable layer ≥ `DOCKER_RW_WARN_GB` (5), its log ≥ `DOCKER_LOG_WARN_GB` (1), or its writable layer grew ≥ `DOCKER_RW_GROWTH_GB` (2) within 24 h. The API has no docker.img % figure, so this catches the causes; Unraid's own docker.img utilization notifications are forwarded too | writable layer and growth |
 | VMs (off when `CHECK_VMS=false`) | autostart VM not running; running → stopped; paused; crashed | yes |
@@ -30,6 +31,49 @@ using **read-only** tools. It never changes the server.
 `RENOTIFY_HOURS` while they persist. One-off items (forwarded notices, syslog batches, plugin
 updates) are sent once. When an issue goes away you get `✅ Cleared`. A cycle where some checks
 couldn't run (unraidclaw degraded or down) never counts as "cleared".
+
+## Container update reports
+
+When Unraid updates containers (for example the batch it applies after the nightly appdata backup),
+the agent posts one report of what changed inside them, separate from the health digest:
+
+```
+📦 4 containers updated
+reclaimerr · 0.6.18 → 0.6.19
+  app update · release notes
+  • Protecting a season now holds automatic deletion of that season and the whole series.
+sonarr, sonarr-anime · 5.0.0.3041-ls212 → 5.0.0.3041-ls213
+  image rebuild, app unchanged · changes
+  • OS packages: libxml2 2.13.9-r3 → 2.13.9-r5
+What to do: Nothing to act on.
+```
+
+How it works:
+
+- Every cycle it reads each container's image ID and `org.opencontainers.image.*` labels (version,
+  revision, source repo) from Unraid's API. A new image ID under the same container name is an
+  update, and the stored labels are the "before". Unraid deletes the old image, so this record is the
+  only reliable source for the previous version. The first run only records; it reports nothing.
+- The report goes out once no container has changed for `UPDATE_SETTLE_MINUTES` (default 15).
+  Containers that moved between the same two images (e.g. two Sonarr instances) share one entry.
+- **App update:** the GitHub releases between the two versions, matched by tag (`v1.2.3`,
+  `develop-1.2.3-ls10`, `name@1.2.3`), or by publish date when the tags don't match the version label.
+  linuxserver.io publishes a release per rebuild, so only the newest per app version is used. hotio
+  publishes no releases; the app's repo is read from its `meta.json`.
+- **Image rebuild** (same app version): the OS packages that changed between the two build commits
+  (`package_versions.txt`, `packages.txt`, and a hotio base-image bump).
+- With `OPENCODE_API_KEY`, the LLM turns the release notes into a few bullets per container (breaking
+  changes, behaviour changes, security fixes, steps to take) plus one "what to do" line. Without it,
+  the report lists the releases with links.
+- Labels inherited from a base image (a source repo unrelated to the image name, e.g. `astral-sh/uv`)
+  are ignored. Without usable labels, the repo is guessed from the image name (`ghcr.io/owner/name`,
+  `owner/name` on Docker Hub). `RELEASE_REPOS` sets it explicitly: `wizarr=wizarrrr/wizarr,...`
+  (container or image name = GitHub owner/repo).
+- GitHub allows 60 unauthenticated API calls an hour; a report uses 1 to 4 per container. Set
+  `RELEASES_GITHUB_TOKEN` (a fine-grained token with public read-only access and no permissions) for
+  5,000. When the limit is hit, the report waits up to 6 hours, then goes out without the notes.
+- Undelivered reports stay queued and are retried next cycle. `RELEASE_NOTES=false` turns it off;
+  `DOCKER_IGNORE` containers are skipped.
 
 ## User Scripts
 
@@ -171,6 +215,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `UNRAID_API_KEY` | recommended | A **VIEWER**-role Unraid API key from Unraid → Settings → Management Access → API. Enables pool disks, SMART, CPU/board temperatures, Docker image usage and container update checks. Don't reuse unraidclaw's ADMIN key. |
 | `NOTIFY_URLS` | recommended | One or more [Apprise](https://github.com/caronc/apprise/wiki) URLs, comma separated, e.g. `discord://<webhook_id>/<webhook_token>`, `ntfy://ntfy.sh/<topic>`. Without it, findings only go to the agent's log. |
 | `OPENCODE_API_KEY` | optional | An [OpenCode](https://opencode.ai/console) API key on the Go plan. Enables LLM diagnosis. |
+| `RELEASES_GITHUB_TOKEN` | recommended | A fine-grained GitHub token with **Public repositories (read-only)** access and no permissions, for [container update reports](#container-update-reports). Raises GitHub's limit from 60 to 5,000 API calls an hour. |
 
 ### Variables
 
@@ -184,6 +229,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `SERVER_NOTES` | optional | Free text about your server added to the diagnosis prompt, e.g. `ZFS pool of 8 disks, btrfs cache, no VMs, WebGUI on port 88`. Keeps server specifics out of the code. |
 | `DOCKER_IGNORE`, `VM_IGNORE` | optional | Comma-separated container / VM names never to report. |
 | `DOCKER_QUIET_WINDOWS` | optional | Comma-separated daily `HH:MM-HH:MM` windows, in the container's `TZ`, when containers stopping is expected, e.g. `05:00-05:10` while an appdata backup stops them one by one. |
+| `RELEASE_NOTES`, `UPDATE_SETTLE_MINUTES`, `RELEASE_REPOS` | optional | [Container update reports](#container-update-reports): on/off (default on), quiet minutes before reporting (15), `container=owner/repo` overrides. |
 | `USERSCRIPTS_HOST`, `USERSCRIPTS_HOST_KEY` | optional | Turn on the [User Scripts](#user-scripts) check. |
 | `USERSCRIPTS_IGNORE` | optional | Comma-separated User Script names never to report. |
 | `USERSCRIPTS_IGNORE_LINES`, `USERSCRIPTS_EXTRA_ERRORS` | optional | One regex each: log lines that are never errors / extra error patterns. |

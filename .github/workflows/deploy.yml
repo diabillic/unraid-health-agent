@@ -80,6 +80,9 @@ jobs:
           CHECK_VMS: ${{ vars.CHECK_VMS }}
           VM_IGNORE: ${{ vars.VM_IGNORE }}
           OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL }}
+          RELEASE_NOTES: ${{ vars.RELEASE_NOTES }}
+          UPDATE_SETTLE_MINUTES: ${{ vars.UPDATE_SETTLE_MINUTES }}
+          RELEASE_REPOS: ${{ vars.RELEASE_REPOS }}
           SERVER_NOTES: ${{ vars.SERVER_NOTES }}
           AGENT_BUS_PORT: ${{ vars.AGENT_BUS_PORT }}
           BOT_ALERT_URL: ${{ vars.BOT_ALERT_URL }}
@@ -89,6 +92,7 @@ jobs:
           APPROVAL_MODE: ${{ vars.APPROVAL_MODE }}
           UNRAIDCLAW_API_KEY: ${{ secrets.UNRAIDCLAW_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          RELEASES_GITHUB_TOKEN: ${{ secrets.RELEASES_GITHUB_TOKEN }}
           NOTIFY_URLS: ${{ secrets.NOTIFY_URLS }}
         run: |
           [ -n "$AGENT_HOST" ] || { echo "::error::repo variable AGENT_HOST is not set"; exit 1; }
@@ -104,6 +108,7 @@ jobs:
                    NOTIFICATION_LEVELS DOCKER_IGNORE DOCKER_RW_WARN_GB DOCKER_LOG_WARN_GB DOCKER_RW_GROWTH_GB \
                    DOCKER_UPDATES DOCKER_QUIET_WINDOWS TEMP_SENSORS TEMP_GRACE_MINUTES CPU_TEMP_WARN CPU_TEMP_CRIT \
                    CHECK_VMS VM_IGNORE OPENCODE_MODEL SERVER_NOTES AGENT_BUS_PORT BOT_ALERT_URL BUS_ACTION_TOOLS AGENT_BUS_TOKEN APPROVAL_NOTIFY_URLS APPROVAL_MODE \
+                   RELEASE_NOTES UPDATE_SETTLE_MINUTES RELEASE_REPOS RELEASES_GITHUB_TOKEN \
                    UNRAIDCLAW_API_KEY OPENCODE_API_KEY NOTIFY_URLS; do
             if [ -n "${!v}" ]; then printf '%s=%s\n' "$v" "${!v}" >> stage/agent.env; fi
           done

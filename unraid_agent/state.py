@@ -10,7 +10,7 @@ from typing import Any
 
 
 class State:
-    SECTIONS = ("notified", "escalated", "seen", "last_running", "smart", "docker_sizes", "temp_hot")
+    SECTIONS = ("notified", "escalated", "seen", "last_running", "smart", "docker_sizes", "temp_hot", "images", "updates")
 
     def __init__(self, path: str):
         self.path = path

@@ -170,8 +170,10 @@ class OpenCodeGo:
             "x-opencode-session": str(uuid.uuid4()),
         })
 
-    def complete(self, messages: list[dict], tools: list[dict]) -> dict:
-        body = {"model": self.model, "messages": messages, "tools": tools, "tool_choice": "auto", "max_tokens": 4096}
+    def complete(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+        body = {"model": self.model, "messages": messages, "max_tokens": 4096}
+        if tools:
+            body.update(tools=tools, tool_choice="auto")
         for attempt in range(3):
             resp = self.http.post(self.url, json=body, timeout=180)
             if (resp.status_code == 429 or resp.status_code >= 500) and attempt < 2:

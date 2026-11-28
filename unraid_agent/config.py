@@ -41,6 +41,17 @@ def _regex(name: str) -> list[str]:
     return [raw]
 
 
+def _pairs(name: str) -> dict[str, str]:
+    """"wizarr=wizarrrr/wizarr,seerr=seerr-team/seerr" -> {"wizarr": "wizarrrr/wizarr", ...}"""
+    out = {}
+    for part in _list(name):
+        key, _, repo = part.partition("=")
+        if not key.strip() or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo.strip()):
+            raise SystemExit(f"{name}: {part!r} is not container=owner/repo")
+        out[key.strip()] = repo.strip()
+    return out
+
+
 def _windows(name: str) -> list[tuple[int, int]]:
     """"05:00-05:10,23:50-00:20" -> [(300, 310), (1430, 20)]: minutes after midnight, end exclusive."""
     out = []
@@ -136,6 +147,11 @@ class Config:
     # Daily local-time windows when containers stopping is expected (e.g. an appdata backup)
     docker_quiet_windows: list[tuple[int, int]] = field(default_factory=list)
     timezone: str = ""  # IANA zone for those windows; empty uses the system zone
+    # Release notes for updated containers (needs UNRAID_API_KEY): one report per batch of updates
+    release_notes: bool = True
+    update_settle_minutes: int = 15  # report once no container has changed for this long
+    github_token: str = ""  # read-only token: 5,000 GitHub API calls an hour instead of 60
+    release_repos: dict[str, str] = field(default_factory=dict)  # container or image name -> owner/repo
     temp_sensors: str = "auto"  # "auto" (Unraid's labelled sensors), a regex over sensor names, or empty to disable
     cpu_temp_warn: int = 0  # CPU sensors' limits in °C instead of Unraid's (0 = Unraid's per-sensor limits)
     cpu_temp_crit: int = 0
@@ -217,6 +233,10 @@ class Config:
             docker_updates=_bool("DOCKER_UPDATES", True),
             docker_quiet_windows=_windows("DOCKER_QUIET_WINDOWS"),
             timezone=os.environ.get("TZ", "").strip(),
+            release_notes=_bool("RELEASE_NOTES", True),
+            update_settle_minutes=max(0, _int("UPDATE_SETTLE_MINUTES", 15)),
+            github_token=os.environ.get("RELEASES_GITHUB_TOKEN", "").strip(),
+            release_repos=_pairs("RELEASE_REPOS"),
             temp_sensors=os.environ.get("TEMP_SENSORS", "auto").strip(),
             cpu_temp_warn=max(0, _int("CPU_TEMP_WARN", 0)),
             cpu_temp_crit=max(0, _int("CPU_TEMP_CRIT", 0)),

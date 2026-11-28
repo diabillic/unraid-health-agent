@@ -7,6 +7,7 @@ import logging
 import os
 import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 
 import requests
@@ -21,7 +22,7 @@ from .graphql import UnraidGraphQL
 from .mcp import MCPClient, MCPError
 from .notify import Notifier
 from .state import State
-from . import userscripts
+from . import updates, userscripts
 
 log = logging.getLogger("unraid_agent")
 
@@ -76,6 +77,11 @@ def run_cycle(cfg: Config, mcp: MCPClient, state: State, notifier: Notifier, run
         diagnosis = None
     complete = not any(f.key in INCOMPLETE_KEYS for f in findings)
     notifier.send(findings, diagnosis, complete=complete, unchecked=tuple(checks.unchecked))
+    if gql and cfg.release_notes:
+        try:  # separate message; never lose the cycle over it
+            updates.run(gql, state, cfg, notifier.outbox, time.time())
+        except Exception:
+            log.exception("Container update report failed")
     state.expire("seen", 24 * 30)
     state.expire("escalated", 24 * 7)
     state.save()
@@ -109,10 +115,10 @@ def main() -> None:
         serve_mcp("0.0.0.0", cfg.bus_port, cfg.bus_token, bus_tools(cfg, runtime), "unraid-agent", approvals)
         health.endpoint("agent bus", f"http://127.0.0.1:{cfg.bus_port}/health")
     log.info(
-        "Starting: unraidclaw=%s pinned=%s pools=%s escalation=%s model=%s bus=%s approvals=%s/%s bot_alerts=%s user_scripts=%s interval=%smin",
+        "Starting: unraidclaw=%s pinned=%s pools=%s escalation=%s model=%s bus=%s approvals=%s/%s bot_alerts=%s user_scripts=%s release_notes=%s github_token=%s interval=%smin",
         cfg.mcp_url, bool(cfg.mcp_fingerprint), cfg.pools_enabled, cfg.escalation_enabled, cfg.opencode_model,
         bool(cfg.bus_token), approvals.enabled, approvals.mode, bool(cfg.bot_alert_url), cfg.userscripts_enabled,
-        cfg.interval_minutes,
+        cfg.release_notes and cfg.pools_enabled, bool(cfg.github_token), cfg.interval_minutes,
     )
 
     while True:

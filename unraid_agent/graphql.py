@@ -32,6 +32,12 @@ CONTAINER_SIZES_QUERY = """query {
   docker { containers { names state sizeRw sizeLog isUpdateAvailable } }
 }"""
 
+# Each container's image ID and labels (org.opencontainers.image.version/revision/source), to tell
+# which containers were updated and what changed in them.
+CONTAINER_IMAGES_QUERY = """query {
+  docker { containers { names image imageId labels } }
+}"""
+
 # lm-sensors readings with Unraid's per-sensor thresholds. Super-I/O chips also report voltage
 # inputs and unconnected headers as "temperatures", so callers must filter by sensor name.
 SENSORS_QUERY = """query {
@@ -70,6 +76,9 @@ class UnraidGraphQL:
 
     def container_sizes(self) -> list[dict]:
         return list(((self.query(CONTAINER_SIZES_QUERY).get("docker") or {}).get("containers")) or [])
+
+    def container_images(self) -> list[dict]:
+        return list(((self.query(CONTAINER_IMAGES_QUERY).get("docker") or {}).get("containers")) or [])
 
     def temperature_sensors(self) -> list[dict]:
         metrics = self.query(SENSORS_QUERY).get("metrics") or {}
