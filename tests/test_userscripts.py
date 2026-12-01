@@ -168,7 +168,7 @@ def test_unreachable_report_keeps_open_alerts(tmp_path, monkeypatch):
     monkeypatch.setattr(u, "fetch_report", refuse)
     checks = Checks(HealthyMCP(), State(c.state_path), c, datetime.fromtimestamp(NOW, TZ))
     found = checks.user_scripts()
-    assert keys(found) == {"userscripts:unreachable"} and checks.unchecked == ["uscript:"]
+    assert keys(found) == {"userscripts:unreachable"} and checks.unchecked == ["uscript:", "downloads:"]
 
 
 def test_check_runs_only_when_configured(tmp_path, monkeypatch):

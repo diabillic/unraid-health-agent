@@ -168,6 +168,9 @@ class Config:
     userscripts_ignore: list[str] = field(default_factory=list)  # script names never to report
     userscripts_grace_minutes: int = 15  # how late a scheduled run may start before it counts as missed
     userscripts_max_runtime_hours: float = 12.0
+    # Download folders, from the same SSH report (folders are set in downloads.conf on Unraid)
+    downloads_stale_days: float = 7.0  # an item unchanged this long is reported once; 0 = off
+    downloads_ignore: list[str] = field(default_factory=list)  # regex over "<category>/<item>" paths
 
     # LLM diagnosis via OpenCode Go
     opencode_api_key: str = ""
@@ -251,6 +254,8 @@ class Config:
             userscripts_ignore=_list("USERSCRIPTS_IGNORE"),
             userscripts_grace_minutes=max(1, _int("USERSCRIPTS_GRACE_MINUTES", 15)),
             userscripts_max_runtime_hours=_float("USERSCRIPTS_MAX_RUNTIME_HOURS", 12.0),
+            downloads_stale_days=_float("DOWNLOADS_STALE_DAYS", 7.0),
+            downloads_ignore=_regex("DOWNLOADS_IGNORE"),
             opencode_api_key=os.environ.get("OPENCODE_API_KEY", "").strip(),
             server_notes=os.environ.get("SERVER_NOTES", "").strip(),
             opencode_model=os.environ.get("OPENCODE_MODEL", "").strip() or "glm-5.3",

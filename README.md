@@ -26,6 +26,7 @@ using **read-only** tools. It never changes the server.
 | System | memory ≥ `MEM_WARN_PERCENT`; 15-min load ≥ `LOAD_WARN` (if set) | memory |
 | Plugins | update available (once per version) | no |
 | User Scripts (via SSH, `USERSCRIPTS_HOST`) | a run logged error lines (once per run); a run started but its process is gone without "Script Finished" (killed, OOM); still running after `USERSCRIPTS_MAX_RUNTIME_HOURS`; a scheduled run didn't start within `USERSCRIPTS_GRACE_MINUTES`; a schedule points at a deleted script. See [User Scripts](#user-scripts) | no |
+| Downloads (same SSH report) | an item in a download folder unchanged for `DOWNLOADS_STALE_DAYS` (7): a failed or unimported download or a finished torrent (once per item); a configured folder that doesn't exist. See [Downloads](#downloads) | no |
 
 **Notifications:** one digest per cycle. New issues are sent immediately and repeated every
 `RENOTIFY_HOURS` while they persist. One-off items (forwarded notices, syslog batches, plugin
@@ -103,6 +104,21 @@ Setup:
 2. Install the reporter and the key on Unraid (both persist on the flash drive):
    `UNRAID=root@<unraid> PVE=<node> VM=<docker-host-vmid> FROM=<docker-host-ip> deploy/install-userscripts-access.sh`
    (`UNRAID_SSH_OPTS="-i <key>"` if you need a specific key).
+
+## Downloads
+
+The same SSH report lists the download folders named in `/boot/config/unraid-agent/downloads.conf`
+on Unraid, one per line as `<path> [depth]`. With depth 2 (the default) each subfolder is a
+category (`tv`, `movies`, `torrents`, ...) and every entry inside it is an item; depth 1 makes each
+entry of the folder itself an item. Names starting with `.` are skipped. An item whose newest file
+hasn't changed for `DOWNLOADS_STALE_DAYS` days is reported once, with its size and file count, and
+reported again only if it disappears and comes back. A torrent still downloading keeps changing, so
+it isn't stale; a finished one you keep seeding is, so skip those with `DOWNLOADS_IGNORE` (one regex
+over `<category>/<item>`, e.g. `^torrents/`). The agent only reads; deleting is up to you.
+
+Set the folders when installing the key (re-run to change them; leaving `DOWNLOADS_DIRS` unset keeps
+the current list):
+`DOWNLOADS_DIRS=/mnt/cache/appdata/downloads UNRAID=... PVE=... VM=... FROM=... deploy/install-userscripts-access.sh`
 
 ## unraidclaw prerequisites
 
@@ -233,6 +249,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `USERSCRIPTS_HOST`, `USERSCRIPTS_HOST_KEY` | optional | Turn on the [User Scripts](#user-scripts) check. |
 | `USERSCRIPTS_IGNORE` | optional | Comma-separated User Script names never to report. |
 | `USERSCRIPTS_IGNORE_LINES`, `USERSCRIPTS_EXTRA_ERRORS` | optional | One regex each: log lines that are never errors / extra error patterns. |
+| `DOWNLOADS_STALE_DAYS`, `DOWNLOADS_IGNORE` | optional | [Downloads](#downloads): days before an item is stale (7, 0 = off); one regex of item paths to skip. |
 | thresholds, `NOTIFICATION_LEVELS`, `TEMP_SENSORS`, `TEMP_GRACE_MINUTES`, `CPU_TEMP_WARN`, `CPU_TEMP_CRIT`, `DOCKER_UPDATES`, `SMART_UNKNOWN_CYCLES`, `INTERVAL_MINUTES`, `RENOTIFY_HOURS`, `OPENCODE_MODEL`, `USERSCRIPTS_GRACE_MINUTES`, `USERSCRIPTS_MAX_RUNTIME_HOURS` | optional | Overrides; see `.env.example` for defaults. |
 
 Changing a variable or secret takes effect on the next deploy: re-run the workflow

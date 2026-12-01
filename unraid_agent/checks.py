@@ -21,7 +21,7 @@ from .findings import Finding
 from .graphql import GraphQLError, UnraidGraphQL
 from .mcp import MCPClient, MCPError, ToolError
 from .state import State
-from . import userscripts
+from . import downloads, userscripts
 
 log = logging.getLogger(__name__)
 
@@ -528,7 +528,7 @@ class Checks:
                                    f"Plugin update available: {name} (installed {p.get('version')}).", "info", once=True))
         return out
 
-    # --- User Scripts plugin (over SSH, not unraidclaw) ---
+    # --- User Scripts plugin and download folders (one report over SSH, not unraidclaw) ---
 
     def user_scripts(self) -> list[Finding]:
         key = self.cfg.userscripts_key_path
@@ -537,7 +537,7 @@ class Checks:
             report = userscripts.fetch_report(self.cfg.userscripts_host, key, key + ".known_hosts")
         except (userscripts.ReportError, OSError, subprocess.SubprocessError) as exc:
             log.warning("User Scripts report unavailable: %s", exc)
-            self.unchecked.append(userscripts.PREFIX)
-            return [Finding("userscripts:unreachable", f"Can't read the User Scripts status from Unraid over SSH: {str(exc).rstrip('.')}. "
-                            "If the key isn't installed yet, run deploy/install-userscripts-access.sh.")]
-        return userscripts.check(report, self.cfg)
+            self.unchecked += [userscripts.PREFIX, downloads.PREFIX]
+            return [Finding("userscripts:unreachable", f"Can't read the User Scripts and downloads status from Unraid over SSH: "
+                            f"{str(exc).rstrip('.')}. If the key isn't installed yet, run deploy/install-userscripts-access.sh.")]
+        return userscripts.check(report, self.cfg) + downloads.check(report, self.cfg)

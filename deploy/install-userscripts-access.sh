@@ -5,6 +5,8 @@
 #   PVE       Proxmox node of the Docker host's VM
 #   VM        the Docker host's VM, where the agent's container runs
 #   FROM      the Docker host's address: the only place the key is accepted from
+#   DOWNLOADS_DIRS  optional: download folders the report may list, one per line as "<path> [depth]"
+#             (README "Downloads"). Unset keeps the folders already configured; empty ("") removes them.
 # Unraid's /root/.ssh links to /boot/config/ssh/root, and the reporter lives on the flash drive, so both
 # survive reboots.
 set -euo pipefail
@@ -19,6 +21,9 @@ pub=$(ssh "$PVE" "qm guest exec $VM -- docker exec unraid-agent cat /var/lib/unr
 case "$pub" in ssh-ed25519\ *) ;; *) echo "Couldn't read the agent's public key: is the container running with USERSCRIPTS_HOST set?" >&2; exit 1;; esac
 
 u "mkdir -p $(dirname $dest) && cat > $dest" < "$here/unraid/userscripts-report.php"
+if [ -n "${DOWNLOADS_DIRS+set}" ]; then
+  printf '%s\n' "$DOWNLOADS_DIRS" | u "cat > $(dirname $dest)/downloads.conf"
+fi
 
 line="command=\"/usr/bin/php $dest\",restrict,from=\"$FROM\" $pub"
 printf '%s\n' "$line" | u '
