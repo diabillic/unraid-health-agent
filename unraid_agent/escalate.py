@@ -31,7 +31,46 @@ log = logging.getLogger(__name__)
 USER_AGENT = "unraid-health-agent/1.0"
 MAX_TURNS = 15
 MAX_RESULT_CHARS = 12000
-SECRET_RE = re.compile(r"(?i)(api[_-]?key|apikey|token|password|passwd|secret)([\"'=:\s]+)([^\s&\"',}]+)")
+
+_PEM_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|(?=\"|'|$))")
+_DISCORD_WEBHOOK_RE = re.compile(
+    r"(?i)((?:https?://)?(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/webhooks/)\d+/[^\s\"'<>,)}\]]+"
+)
+_URL_CRED_RE = re.compile(r"(://)([^/\s\"':@?#>]*):([^/\s\"'@?#>]+)@")
+_AUTH_HEADER_RE = re.compile(
+    r"(?i)(?P<hdr>\bauthorization[ \t]*[\"']?[ \t]*[:=][ \t]*)"
+    r"(?:"
+    r"\"(?P<qscheme>(?:bearer|basic|token|apikey|digest|negotiate)[ \t]+)?(?P<qval>(?:\\.|[^\"\\\r\n])+)\""
+    r"|'(?P<sscheme>(?:bearer|basic|token|apikey|digest|negotiate)[ \t]+)?(?P<sval>[^'\r\n]+)'"
+    r"|(?P<uscheme>(?:bearer|basic|token|apikey|digest|negotiate)[ \t]+)?(?P<uval>[^\s\"',}\][{]+)"
+    r")"
+)
+_BEARER_RE = re.compile(r"(?i)\b(bearer[ \t]+)([A-Za-z0-9._~+/=-]{6,})")
+_COOKIE_HEADER_RE = re.compile(r"(?i)\b((?:set-)?cookie[ \t]*[\"']?[ \t]*[:=][ \t]*[\"']?)(?![\[{])([^\r\n\"'}]+)")
+_TOKEN_PREFIX_RE = re.compile(
+    r"\b(?:gh[pousr]_[A-Za-z0-9_]{6,}|github_pat_[A-Za-z0-9_]{6,}|sk-[A-Za-z0-9_-]{6,}"
+    r"|AKIA[0-9A-Z]{8,}|GOCSPX-[A-Za-z0-9_-]{6,}|xox[abprs]-[A-Za-z0-9-]{8,})"
+)
+# Key names are matched loosely and judged by _secret_name, so no regex nests optional runs (linear time).
+_SECRET_SEGMENTS = {"key", "keys", "token", "tokens", "secret", "secrets", "pass", "passwd", "password", "passwords",
+                    "passphrase", "pwd", "pwds", "auth", "cookie", "cookies", "credential", "credentials", "cred", "creds"}
+_SECRET_SUBSTR = ("apikey", "secret", "token", "passw", "credential")
+_SEGMENT_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+SECRET_RE = re.compile(
+    r"(?P<key>\b[\w.-]{1,96})(?P<sep>[ \t]{0,8}[\"']?[ \t]{0,8}[:=][ \t]{0,8})"
+    r"(?:\"(?P<dq>(?:\\.|[^\"\\\r\n])+)\"|'(?P<sq>[^'\r\n]+)'|(?P<uq>[^\s&\"',}\][{][^\s&\"',}\]]*))"
+)
+_CLI_FLAG_RE = re.compile(
+    r"(?<![\w-])(?P<flag>--[\w-]{1,64})"
+    r"(?:"
+    r"(?P<jsep>\"[ \t]{0,8},[ \t]{0,8}\")(?!--)(?P<jval>(?:\\.|[^\"\\\r\n])+)\""
+    r"|(?P<csep>[ \t]{1,8})(?!--)(?:\"(?P<cdq>(?:\\.|[^\"\\\r\n])+)\"|'(?P<csq>[^'\r\n]+)'|(?P<cuq>[^\s\"',}\][{-][^\s\"',}\]]*))"
+    r")"
+)
+_AUTH_SCHEMES = {"bearer", "basic", "token", "apikey", "digest", "negotiate"}
+_ENV_FALLBACK_RE = re.compile(r'(?is)("env"\s*:\s*\[)((?:[^"\[\]]|"(?:\\.|[^"\\])*")*(?:"(?:\\.|[^"\\])*)?)(\]|$)')
+_ENV_ITEM_KV_RE = re.compile(r'"([^"\\=]+)=([^"\\]*(?:\\.[^"\\]*)*)("|$)')
+_ENV_ITEM_OBJ_RE = re.compile(r'("(?:value|Value)"\s*:\s*)"([^"\\]*(?:\\.[^"\\]*)*)("|$)')
 
 READ_ONLY_TOOLS = {
     "unraid_health_check", "unraid_array_status", "unraid_parity_status", "unraid_disk_list",
@@ -132,8 +171,80 @@ def agent_tools(gql: UnraidGraphQL, cfg: Config) -> dict[str, tuple[dict, Callab
     }
 
 
+def _secret_name(name: str) -> bool:
+    low = name.lower()
+    return any(w in low for w in _SECRET_SUBSTR) or any(g.lower() in _SECRET_SEGMENTS for g in _SEGMENT_RE.findall(name))
+
+
+def _sub_checked(rx: re.Pattern, text: str, resume: str, repl: Callable[[re.Match], str | None]) -> str:
+    """Like rx.sub, but a None from repl keeps the text and rescans from the end of group `resume`."""
+    out, pos, last = [], 0, 0
+    while (m := rx.search(text, pos)):
+        r = repl(m)
+        if r is None:
+            pos = max(m.end(resume), m.start() + 1)
+            continue
+        out.append(text[last:m.start()])
+        out.append(r)
+        last = pos = m.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
+def _auth_header(m: re.Match) -> str | None:
+    scheme = m["qscheme"] or m["sscheme"] or m["uscheme"] or ""
+    val = m["qval"] or m["sval"] or m["uval"] or ""
+    if not scheme and val.lower() in _AUTH_SCHEMES:  # a bare scheme word, e.g. already redacted
+        return None
+    return m["hdr"] + scheme + "[redacted]"
+
+
+def _cli_flag(m: re.Match) -> str | None:
+    if not _secret_name(m["flag"]):
+        return None
+    if m["jsep"]:
+        return m["flag"] + m["jsep"] + '[redacted]"'
+    return m["flag"] + m["csep"] + "[redacted]"
+
+
 def _redact(text: str) -> str:
-    return SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", text)
+    """Mask secrets before text reaches the LLM. Every pattern is linear-time and the result is idempotent."""
+    text = _PEM_RE.sub("[redacted private key]", text)
+    text = _DISCORD_WEBHOOK_RE.sub(r"\1[redacted]", text)
+    text = _URL_CRED_RE.sub(r"\1[redacted]@", text)
+    text = _AUTH_HEADER_RE.sub(lambda m: _auth_header(m) or m[0], text)
+    text = _BEARER_RE.sub(r"\1[redacted]", text)
+    text = _COOKIE_HEADER_RE.sub(r"\1[redacted]", text)
+    text = _TOKEN_PREFIX_RE.sub("[redacted]", text)
+    text = _sub_checked(_CLI_FLAG_RE, text, "flag", _cli_flag)
+    return _sub_checked(SECRET_RE, text, "sep",
+                        lambda m: f"{m['key']}{m['sep']}[redacted]" if _secret_name(m["key"]) else None)
+
+
+def _sanitize_docker_inspect(text: str) -> str:
+    """Blank every environment value in docker inspect output (env names are kept); _redact still runs after."""
+    def env_item(item: Any) -> Any:
+        if isinstance(item, str):
+            return item.split("=", 1)[0] + "=[redacted]" if "=" in item else item
+        if isinstance(item, dict):
+            return {k: "[redacted]" if k in ("value", "Value") else v for k, v in item.items()}
+        return item
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {k: [env_item(i) for i in v] if isinstance(k, str) and k.lower() == "env" and isinstance(v, list)
+                    else walk(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [walk(i) for i in node]
+        return node
+
+    try:
+        return json.dumps(walk(json.loads(text)))
+    except ValueError:  # truncated or not JSON: blank what follows each "env": [
+        def fallback(m: re.Match) -> str:
+            body = _ENV_ITEM_OBJ_RE.sub(r'\1"[redacted]\3', m[2])
+            return m[1] + _ENV_ITEM_KV_RE.sub(r'"\1=[redacted]\3', body) + m[3]
+        return _ENV_FALLBACK_RE.sub(fallback, text)
 
 
 def _fingerprint(findings: list[Finding]) -> str:
@@ -195,7 +306,7 @@ def run_agent(client: OpenCodeGo, mcp: MCPClient, tools: list[dict], problems: s
         system += f"\n\nAbout this server, from its operator: {server_notes}"
     messages: list[dict] = [
         {"role": "system", "content": system},
-        {"role": "user", "content": f"Problems found this cycle:\n{problems}"},
+        {"role": "user", "content": f"Problems found this cycle:\n{_redact(problems)}"},
     ]
     for _ in range(MAX_TURNS):
         choice = client.complete(messages, tools)["choices"][0]
@@ -217,6 +328,8 @@ def run_agent(client: OpenCodeGo, mcp: MCPClient, tools: list[dict], problems: s
                 else:
                     data = local[name]() if name in local else mcp.call_tool(name, args)
                     result = data if isinstance(data, str) else json.dumps(data, default=str)
+                    if name == "unraid_docker_inspect":
+                        result = _sanitize_docker_inspect(result)
             except json.JSONDecodeError as exc:
                 result = f"Error: invalid arguments ({exc})"
             except (MCPError, GraphQLError, requests.RequestException) as exc:
@@ -238,7 +351,8 @@ def escalate(mcp: MCPClient, state: State, cfg: Config, findings: list[Finding],
         log.info("Escalation for this issue set already sent within %sh; skipping", cfg.escalate_cooldown_hours)
         return None
 
-    problems = _redact(json.dumps([{"summary": f.summary, "details": f.details} for f in pending], default=str))
+    problems = _redact(json.dumps([{"summary": f.summary, "details": f.details} for f in pending],
+                                  default=str)[:MAX_RESULT_CHARS])
     try:
         tools = read_only_tools(mcp.list_tools(), exclude=set() if cfg.check_vms else VM_TOOLS)
         extra = agent_tools(gql, cfg) if gql else {}

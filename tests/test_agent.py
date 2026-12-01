@@ -747,3 +747,143 @@ def test_temperatures_follow_unraid_labels_and_cpu_limits(tmp_path):
     assert f.severity == "warning" and "warn ≥ 90°C" in f.summary
     assert check([_sensor("k10temp-pci-00c3 CPU Temp", 96)])["temp:k10temp-pci-00c3 CPU Temp"].severity == "error"
     assert set(check([_sensor("nct6798-isa-0290 MB Temp", 85)] + sensors[:1])) == {"temp:nct6798-isa-0290 MB Temp"}
+
+
+def test_redact_strips_docker_inspect_env_and_common_secrets():
+    discord_hook = "https://discord.com/api/" + "webhooks/" + "1/tok"
+    ghp_tok = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
+    gh_pat = "github_pat_" + "11ABC_xyz1234567890"
+    sk_tok = "sk-" + "projSecretKey0123456789abcdef"
+    aws_key = "AKIA" + "0123456789ABCDEF"
+    google_sec = "GOCSPX-" + "oauthSecret12345"
+    pem_block = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecret\n-----END RSA " + "PRIVATE KEY-----"
+
+    inspect_payload = {
+        "Id": "abc123",
+        "Name": "/app",
+        "Config": {
+            "Image": "ghcr.io/o/app:1.2.3",
+            "Env": [
+                "AWS_SECRET_ACCESS_KEY=awsSecretVal99",
+                "DB_PASS=dbPassVal99",
+                "MYSQL_PWD=mysqlPwdVal99",
+                "CUSTOM_VAR=customEnvSecret99",
+                "TZ=America/New_York",
+            ],
+            "Cmd": ["myapp", "--password", "cmdFlagSecret99", "--port", "8080"],
+            "Labels": {
+                "org.opencontainers.image.version": "1.2.3",
+                "webhook": discord_hook,
+                "dsn": "postgres://u:p@host:5432/db",
+                "auth_hdr": "Authorization: Bearer bearerSecret99",
+            },
+        },
+    }
+    syslog_payload = {
+        "lines": [
+            "Authorization: Basic dXNlcjpwYXNz",
+            f"token={ghp_tok} pat={gh_pat} openai={sk_tok} aws={aws_key} g={google_sec}",
+            "Set-Cookie: sid=cookieSecret99; Path=/; HttpOnly",
+            "CLIENT_CREDENTIAL=credSecret99 AUTH_KEY=authKeySecret99",
+            pem_block,
+        ]
+    }
+    tools = [
+        {"name": "unraid_docker_inspect", "annotations": {"readOnlyHint": True}, "inputSchema": {"type": "object"}},
+        {"name": "unraid_syslog", "annotations": {"readOnlyHint": True}, "inputSchema": {"type": "object"}},
+        {"name": "unraid_disk_details", "annotations": {"readOnlyHint": True}, "inputSchema": {"type": "object"}},
+    ]
+    mcp = FakeMCP(
+        unraid_docker_inspect=inspect_payload,
+        unraid_syslog=syslog_payload,
+        unraid_disk_details=ToolError("failed https://erruser:errpass99@unraid/api Authorization: Bearer errBearer99"),
+    )
+    llm = ScriptedLLM([
+        {"finish_reason": "tool_calls", "message": {"role": "assistant", "tool_calls": [
+            {"id": "t1", "function": {"name": "unraid_docker_inspect", "arguments": '{"id": "app"}'}},
+            {"id": "t2", "function": {"name": "unraid_syslog", "arguments": "{}"}},
+            {"id": "t3", "function": {"name": "unraid_disk_details", "arguments": "{}"}},
+        ]}},
+        {"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}},
+    ])
+    assert run_agent(llm, mcp, read_only_tools(tools), "problem with postgres://probuser:probpass@host") == "ok"
+
+    sent_blob = json.dumps(llm.sent[-1])
+    for secret in [
+        "awsSecretVal99", "dbPassVal99", "mysqlPwdVal99", "customEnvSecret99", "America/New_York",
+        "cmdFlagSecret99", discord_hook, "1/tok", "postgres://u:p@host", "bearerSecret99",
+        "dXNlcjpwYXNz", ghp_tok, gh_pat, sk_tok, aws_key, google_sec,
+        "cookieSecret99", "credSecret99", "authKeySecret99", "MIIEowIBAAKCAQEAsecret",
+        "erruser", "errpass99", "errBearer99", "probuser", "probpass",
+    ]:
+        assert secret not in sent_blob, f"leaked secret: {secret}"
+
+    tool_msgs = {m["tool_call_id"]: m["content"] for m in llm.sent[-1] if m["role"] == "tool"}
+    inspect_out = tool_msgs["t1"]
+    for env_name in ["AWS_SECRET_ACCESS_KEY=[redacted]", "DB_PASS=[redacted]", "MYSQL_PWD=[redacted]",
+                     "CUSTOM_VAR=[redacted]", "TZ=[redacted]"]:
+        assert env_name in inspect_out
+    assert "org.opencontainers.image.version" in inspect_out and "1.2.3" in inspect_out and "8080" in inspect_out
+
+
+def test_sanitize_docker_inspect_shapes_and_redact_idempotency():
+    from unraid_agent.escalate import _redact, _sanitize_docker_inspect
+
+    # Top-level Env list with KEY=VAL and object entries, plus list-wrapped inspect output
+    top = json.dumps({"Name": "/plex", "Env": ["PLEX_CLAIM=claimSecret", {"name": "DB_PASS", "value": "objSecret"}]})
+    out_top = _sanitize_docker_inspect(top)
+    assert "claimSecret" not in out_top and "objSecret" not in out_top
+    assert "PLEX_CLAIM=[redacted]" in out_top and '"name": "DB_PASS"' in out_top and '"value": "[redacted]"' in out_top
+
+    wrapped = json.dumps([{"Config": {"Env": ["A=1", "B=x=y"]}}])
+    out_wrapped = _sanitize_docker_inspect(wrapped)
+    assert "A=[redacted]" in out_wrapped and "B=[redacted]" in out_wrapped and "x=y" not in out_wrapped
+
+    # Truncated / non-JSON fallback
+    partial = '{"Config": {"Env": ["API_KEY=secret123", "FOO=barSecret'
+    out_partial = _sanitize_docker_inspect(partial)
+    assert "secret123" not in out_partial and "barSecret" not in out_partial
+    assert "API_KEY=[redacted]" in out_partial and "FOO=[redacted]" in out_partial
+
+    # Normal diagnostic lines are not corrupted and redaction is idempotent
+    benign = "Failed password for invalid user admin; Notice [TOWER] [PASS]; author=alice; ssh://root@unraid.local"
+    assert _redact(benign) == benign
+    sample = "DB_PASS=s3cr3t Authorization: Bearer tok123 postgres://u:p@host"
+    assert _redact(_redact(sample)) == _redact(sample)
+
+
+def test_redact_is_linear_on_adversarial_input():
+    import time
+    from unraid_agent.escalate import _redact
+
+    for text in ("key-" * 3000, "a-" * 6000):
+        start = time.monotonic()
+        _redact(text)
+        assert time.monotonic() - start < 1.0
+
+
+def test_mcp_client_reinitializes_when_session_is_lost():
+    c = MCPClient("https://unraid:9876/mcp", "k")
+    init = {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-06-18", "serverInfo": {"name": "uc"}}}
+    replies = [
+        FakeResp(body=init, headers={"mcp-session-id": "s1"}),
+        FakeResp(status=202, text=""),
+        FakeResp(status=404, text="session not found"),  # server restarted
+        FakeResp(body={**init, "id": 3}, headers={"mcp-session-id": "s2"}),
+        FakeResp(status=202, text=""),
+        FakeResp(body={"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "{\"a\": 1}"}]}}),
+        FakeResp(status=400, text="bad session"),
+        FakeResp(status=400, text="still bad"),
+    ]
+    sent = []
+    c.http.post = lambda url, json=None, timeout=None: sent.append((json, dict(c.http.headers))) or replies.pop(0)
+    c.initialize()
+    assert c.call_tool("unraid_x") == {"a": 1}
+    methods = [m["method"] for m, _ in sent]
+    assert methods == ["initialize", "notifications/initialized", "tools/call", "initialize", "notifications/initialized", "tools/call"]
+    assert "mcp-session-id" not in sent[3][1] and sent[5][1]["mcp-session-id"] == "s2"
+    # a second rejection after the retry is reported, not retried forever
+    replies[:] = [FakeResp(status=400, text="bad"), FakeResp(body={**init, "id": 9}, headers={"mcp-session-id": "s3"}),
+                  FakeResp(status=202, text=""), FakeResp(status=400, text="still bad")]
+    with pytest.raises(MCPError, match="HTTP 400"):
+        c.call_tool("unraid_y")

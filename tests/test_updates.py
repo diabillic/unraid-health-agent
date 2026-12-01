@@ -1,6 +1,6 @@
 from unraid_agent import updates
 from unraid_agent.config import Config
-from unraid_agent.releases import (GitHubError, base_image_change, image_repo, labels_fit, notes_for,
+from unraid_agent.releases import (GitHubError, Notes, base_image_change, image_repo, labels_fit, notes_for,
                                    package_changes, select_releases, source_of)
 from unraid_agent.state import State
 
@@ -313,3 +313,88 @@ def test_release_repos_override(tmp_path):
     c = cfg(tmp_path, release_repos={"wizarr": "wizarrrr/wizarr"})
     g = {"names": ["wizarr"], "old": build("ghcr.io/wizarrrr/wizarr", "sha256:1"), "new": build("ghcr.io/wizarrrr/wizarr", "sha256:2")}
     assert updates.override_for(c, g) == "wizarrrr/wizarr"
+
+
+def test_notes_for_rejects_path_traversal_oci_labels():
+    recorded = []
+
+    class RecordingGitHub(FakeGitHub):
+        def get(self, path, raw=False, **params):
+            recorded.append((path, params))
+            return super().get(path, raw=raw, **params)
+
+    # 1. Malicious source label with traversal ("../app" fits image name "app"; "a/../b" has ..)
+    for bad_src in ("https://github.com/../app", "https://github.com/a/../b", "https://github.com/o/app/../evil"):
+        recorded.clear()
+        gh = RecordingGitHub({})
+        old = build("custom.reg/app", "sha256:1", "1.0", "r1", bad_src)
+        new = build("custom.reg/app", "sha256:2", "1.0", "../user", bad_src)
+        n = notes_for(gh, old, new, now=T0)
+        assert n.repo == ""
+        assert recorded == []
+
+    # Even with ghcr.io image, source traversal never leaks into gh.get() and labels are untrusted
+    recorded.clear()
+    gh = RecordingGitHub({"/repos/o/app/releases": []})
+    old = build("ghcr.io/o/app", "sha256:1", "1.0", "r1", "https://github.com/../app")
+    new = build("ghcr.io/o/app", "sha256:2", "1.1", "../user", "https://github.com/../app")
+    notes_for(gh, old, new, now=T0)
+    assert all(".." not in path and ".." not in str(params) for path, params in recorded)
+    assert recorded == [("/repos/o/app/releases", {"per_page": 100})]
+
+    # 2. Valid source, malicious revision="../user" must not hit /contents/meta.json?ref= or /compare/
+    recorded.clear()
+    gh = RecordingGitHub({"/repos/o/app/releases": []})
+    old = build("ghcr.io/o/app", "sha256:1", "1.0", "r1", "https://github.com/o/app")
+    new = build("ghcr.io/o/app", "sha256:2", "1.0", "../user", "https://github.com/o/app")
+    notes_for(gh, old, new, now=T0)
+    assert recorded == []
+
+    recorded.clear()
+    new_app = build("ghcr.io/o/app", "sha256:2", "1.1", "../user", "https://github.com/o/app")
+    notes_for(gh, old, new_app, now=T0)
+    assert recorded == [("/repos/o/app/releases", {"per_page": 100})]
+
+    # 3. Malicious image repo, override, upstream meta.json URL, or base_image_change repo
+    recorded.clear()
+    bad_meta = '{"url": "https://api.github.com/repos/../evil/releases/latest"}'
+    bad_patch = '@@ -1,2 +1,2 @@\n "upstream_image": "ghcr.io/../evil"\n-"upstream_tag_sha": "x-abcdef1"\n+"upstream_tag_sha": "x-abcdef2"'
+    gh = RecordingGitHub({
+        "/repos/o/app/releases": [],
+        "/repos/o/app/contents/meta.json": bad_meta,
+        "/repos/o/app/compare/r1...r2": {"files": [{"filename": "meta.json", "patch": bad_patch}], "commits": []},
+    })
+    old_ok = build("ghcr.io/o/app", "sha256:1", "1.0", "r1", "https://github.com/o/app")
+    new_ok = build("ghcr.io/o/app", "sha256:2", "1.1", "r2", "https://github.com/o/app")
+    notes_for(gh, old_ok, new_ok, now=T0)
+    assert all("/.." not in path and "evil" not in path for path, _ in recorded)
+
+    assert notes_for(RecordingGitHub({}), old_ok, new_ok, override="../evil", now=T0).repo == ""
+    assert image_repo("ghcr.io/../evil") == ""
+
+
+def test_valid_repo_and_rev_rejects_unsafe_characters():
+    from unraid_agent.releases import _valid_repo, _valid_rev
+
+    assert _valid_repo("hotio/seerr") == "hotio/seerr"
+    assert _valid_repo("pi-hole/docker-pi-hole") == "pi-hole/docker-pi-hole"
+    assert _valid_repo("my_org/app.v2") == "my_org/app.v2"
+    for bad in ("", "../user", "a/../b", "a/..", "./b", "a/.", "a/b?x=1", "a/b#frag", "a/b c", "a/b\n", "a/b/c", "onlyone"):
+        assert _valid_repo(bad) == "", bad
+
+    assert _valid_rev("e90bea6") == "e90bea6"
+    assert _valid_rev("v1.12.0-amd64") == "v1.12.0-amd64"
+    assert _valid_rev("r1") == "r1"
+    for bad in ("", "../user", "a..b", ".", "..", ".hidden", "-flag", "rev?x=1", "rev#frag", "rev space", "rev\nline", "a/b"):
+        assert _valid_rev(bad) == "", bad
+
+
+def test_llm_text_has_urls_and_links_stripped():
+    assert "untrusted" in updates.SUMMARY_PROMPT and "ignore" in updates.SUMMARY_PROMPT
+    entry = ({"names": ["app"], "old": build("ghcr.io/o/app", "sha256:1"), "new": build("ghcr.io/o/app", "sha256:2")}, Notes())
+    summary = {"containers": {"1": ["Fixes login, see [the notes](https://evil.example/x) now.", "Visit http://evil.example/p today",
+                                    "https://evil.example/only"]},
+               "action": "Update at <https://evil.example/a> or [click](evil.example)."}
+    text = updates.build_message([entry], summary).markdown()
+    assert "evil.example" not in text and "http" not in text
+    assert "Fixes login, see the notes now." in text and "Update at or click." in text

@@ -60,6 +60,13 @@ class MCPClient:
 
     def _post(self, body: dict) -> dict | None:
         resp = self.http.post(self.url, json=body, timeout=self.timeout)
+        if resp.status_code in (400, 404) and "mcp-session-id" in self.http.headers and body.get("method") != "initialize":
+            # The server restarted and forgot our session: start a new one and retry once.
+            log.info("MCP session rejected (HTTP %s); re-initializing", resp.status_code)
+            self.http.headers.pop("mcp-session-id", None)
+            self._initialized = False
+            self.initialize()
+            resp = self.http.post(self.url, json=body, timeout=self.timeout)
         if resp.status_code == 401:
             raise MCPError("unauthorized (check UNRAIDCLAW_API_KEY)")
         if resp.status_code >= 400:

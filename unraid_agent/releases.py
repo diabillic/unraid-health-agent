@@ -91,9 +91,32 @@ class Notes:
 
 # --- names ---
 
+_REPO_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_REV_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _valid_repo(repo: str) -> str:
+    """Validate GitHub owner/name has safe segments with no traversal, query, fragment, or whitespace."""
+    if not isinstance(repo, str) or not repo or ".." in repo or any(c.isspace() for c in repo):
+        return ""
+    parts = repo.split("/")
+    if len(parts) != 2 or not all(_REPO_PART_RE.fullmatch(p) for p in parts):
+        return ""
+    return repo
+
+
+def _valid_rev(rev: str) -> str:
+    """Validate a git SHA/tag/ref has only safe path characters (no traversal, query, fragment, or whitespace)."""
+    if not isinstance(rev, str) or not rev or ".." in rev:
+        return ""
+    return rev if _REV_RE.fullmatch(rev) else ""
+
+
 def github_repo(url: str) -> str:
+    if ".." in (url or ""):
+        return ""
     m = re.match(r"https?://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/#?]|$)", url or "")
-    return f"{m[1]}/{m[2]}" if m else ""
+    return _valid_repo(f"{m[1]}/{m[2]}") if m else ""
 
 
 def image_name(image: str) -> str:
@@ -109,7 +132,7 @@ def image_repo(image: str) -> str:
         parts = parts[1:]
     if host not in ("ghcr.io", "docker.io") or len(parts) != 2 or parts[0] == "library":
         return ""
-    return f"{parts[0]}/{parts[1].split(':')[0]}"
+    return _valid_repo(f"{parts[0]}/{parts[1].split(':')[0]}")
 
 
 def _norm(s: str) -> str:
@@ -126,7 +149,8 @@ def source_of(build: dict, override: str = "") -> tuple[str, bool]:
     """(owner/repo, whether the build's version/revision labels belong to it)."""
     labelled = github_repo(build.get("source", ""))
     if override:
-        return override, labelled.lower() == override.lower()
+        clean = _valid_repo(override)
+        return clean, bool(clean) and labelled.lower() == clean.lower()
     if labelled and labels_fit(build.get("image", ""), labelled):
         return labelled, True
     return image_repo(build.get("image", "")), False
@@ -234,7 +258,7 @@ def base_image_change(files: list[dict] | None) -> tuple[str, str, str] | None:
         patch = f.get("patch") or ""
         repo = BASE_IMAGE_RE.search(patch)
         shas = dict(BASE_SHA_RE.findall(patch))
-        if repo and shas.get("-") and shas.get("+"):
+        if repo and _valid_repo(repo[1]) and shas.get("-") and shas.get("+"):
             return repo[1], shas["-"], shas["+"]
     return None
 
@@ -260,11 +284,13 @@ def notes_for(gh: GitHub, old: dict, new: dict, override: str = "", now: float =
     try:
         if not same_app:
             notes_repo, releases = repo, gh.get(f"/repos/{repo}/releases", per_page=100)
-            if releases == [] and trusted and new.get("revision"):  # a wrapper repo (hotio) names the app's repo
-                meta = gh.get(f"/repos/{repo}/contents/meta.json", raw=True, ref=new["revision"])
+            new_rev = _valid_rev(new.get("revision", ""))
+            if releases == [] and trusted and new_rev:  # a wrapper repo (hotio) names the app's repo
+                meta = gh.get(f"/repos/{repo}/contents/meta.json", raw=True, ref=new_rev)
                 m = UPSTREAM_RE.search(meta or "")
-                if m:
-                    notes_repo, releases = m[1], gh.get(f"/repos/{m[1]}/releases", per_page=100)
+                upstream = _valid_repo(m[1]) if m else ""
+                if upstream:
+                    notes_repo, releases = upstream, gh.get(f"/repos/{upstream}/releases", per_page=100)
             picked, n.by_date = select_releases(releases, ov, nv, float(old.get("since") or 0), now)
             n.releases = [{"tag": r["tag_name"], "name": r.get("name") or r["tag_name"], "url": r.get("html_url", ""),
                            "body": (r.get("body") or "")[:MAX_BODY]} for r in picked]
@@ -272,13 +298,13 @@ def notes_for(gh: GitHub, old: dict, new: dict, override: str = "", now: float =
                 n.links.append(("release notes", picked[0].get("html_url") or f"https://github.com/{notes_repo}/releases"))
             elif picked:
                 n.links.append(("release notes", f"https://github.com/{notes_repo}/releases"))
-        ro, rn = (old.get("revision", ""), new.get("revision", "")) if trusted else ("", "")
+        ro, rn = (_valid_rev(old.get("revision", "")), _valid_rev(new.get("revision", ""))) if trusted else ("", "")
         if ro and rn and ro != rn and (same_app or not n.releases):  # an app repo's code diff can be huge
             cmp = gh.get(f"/repos/{repo}/compare/{ro}...{rn}")
             if cmp:
                 n.packages = package_changes(cmp.get("files"))
                 base = base_image_change(cmp.get("files"))
-                if base:
+                if base and _valid_rev(base[1]) and _valid_rev(base[2]):
                     base_cmp = gh.get(f"/repos/{base[0]}/compare/{base[1]}...{base[2]}") or {}
                     n.packages += package_changes(base_cmp.get("files"))
                 if not n.releases:
