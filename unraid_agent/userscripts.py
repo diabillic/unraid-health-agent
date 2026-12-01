@@ -6,6 +6,7 @@ deploy/unraid/userscripts-report.php, the only command the agent's SSH key may r
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -43,9 +44,20 @@ def ensure_ssh(key_path: str, known_hosts_path: str, host: str, host_key: str) -
 
 
 def fetch_report(host: str, key_path: str, known_hosts_path: str, timeout: float = 60) -> dict:
+    return run_remote(host, key_path, known_hosts_path, ["report"], timeout)
+
+
+def delete_item(host: str, key_path: str, known_hosts_path: str, root: str, path: str) -> dict:
+    """Ask Unraid to delete one stale download item; it applies its own checks (see the reporter)."""
+    token = base64.urlsafe_b64encode(json.dumps({"root": root, "path": path}).encode()).decode()
+    return run_remote(host, key_path, known_hosts_path, ["delete", token], timeout=300)
+
+
+def run_remote(host: str, key_path: str, known_hosts_path: str, args: list[str], timeout: float = 60) -> dict:
+    """Run the forced command with these arguments; it prints one JSON object."""
     command = ["ssh", "-i", key_path, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
                "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known_hosts_path}",
-               "-o", "GlobalKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15", f"root@{host}", "report"]
+               "-o", "GlobalKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15", f"root@{host}", *args]
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:

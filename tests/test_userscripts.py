@@ -1,3 +1,4 @@
+import re
 import copy
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -180,3 +181,24 @@ def test_check_runs_only_when_configured(tmp_path, monkeypatch):
                 userscripts_key_path=str(tmp_path / "key"), check_vms=False)
         Checks(HealthyMCP(), State(c.state_path), c, datetime.fromtimestamp(NOW, TZ)).run()
         assert len(calls) == expected
+
+
+# --- delete verb client ---
+
+def test_delete_item_encodes_args(monkeypatch):
+    import base64
+    import json
+    import subprocess
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"deleted": true, "bytes": 5, "files": 1}\n', stderr="")
+
+    monkeypatch.setattr(u.subprocess, "run", fake_run)
+    out = u.delete_item("unraid", "/k", "/k.kh", "/r", "torrents/Pokemon Pokopia Switch 2 (working).nup")
+    assert out == {"deleted": True, "bytes": 5, "files": 1}
+    verb, token = seen["cmd"][-2:]
+    assert verb == "delete" and re.fullmatch(r"[A-Za-z0-9_-]+=*", token)
+    assert json.loads(base64.urlsafe_b64decode(token)) == {"root": "/r", "path": "torrents/Pokemon Pokopia Switch 2 (working).nup"}
+    assert seen["cmd"][-3] == "root@unraid"

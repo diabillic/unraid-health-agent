@@ -107,15 +107,65 @@ function item(string $rel, string $path, int &$budget): ?array {
   return $it;
 }
 
-function downloads(): array {
+// downloads.conf: "<path> [1|2] [min_age=N]" per line; the trailing tokens are optional, in any order.
+function parse_conf(): array {
   $out = [];
-  $lines = @file(DOWNLOADS_CONF, FILE_IGNORE_NEW_LINES);
-  foreach ($lines ?: [] as $line) {
+  foreach (@file(DOWNLOADS_CONF, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
     $line = trim($line);
     if ($line === '' || $line[0] === '#') continue;
     $depth = 2;
-    if (preg_match('/^(.*\S)\s+([12])$/', $line, $m)) { $line = $m[1]; $depth = (int)$m[2]; }
-    $root = rtrim($line, '/');
+    $min_age = 7;
+    while (preg_match('/^(.*\S)\s+([12]|min_age=(\d+))$/', $line, $m)) {
+      $line = $m[1];
+      if (isset($m[3]) && $m[3] !== '') $min_age = (int)$m[3]; else $depth = (int)$m[2];
+    }
+    $out[] = ['root' => rtrim($line, '/'), 'depth' => $depth, 'min_age' => $min_age];
+  }
+  return $out;
+}
+
+// Remove a tree without following links: links and files are unlinked, directories removed bottom-up.
+function rm_tree(string $path): bool {
+  $st = @lstat($path);
+  if (!$st) return true;
+  if (($st['mode'] & 0170000) !== 0040000) return @unlink($path);
+  foreach (@scandir($path) ?: [] as $e) {
+    if ($e === '.' || $e === '..') continue;
+    if (!rm_tree("$path/$e")) return false;
+  }
+  return @rmdir($path);
+}
+
+// The only change this script can make: delete one stale item of a configured download folder.
+function delete_item(string $root, string $rel): array {
+  $no = fn(string $why) => ['deleted' => false, 'reason' => $why];
+  $conf = null;
+  foreach (parse_conf() as $c) if ($c['root'] === $root) $conf = $c;
+  if (!$conf) return $no('not a configured download folder');
+  $parts = explode('/', $rel);
+  if (count($parts) !== $conf['depth']) return $no("an item is exactly {$conf['depth']} level(s) below the folder");
+  foreach ($parts as $p) {
+    if ($p === '' || $p[0] === '.' || strpos($p, "\0") !== false) return $no('invalid path component');
+  }
+  $path = "$root/$rel";
+  if (is_link($path)) return $no('the item is a symlink');
+  $real = realpath($path);
+  $real_root = realpath($root);
+  if ($real === false || $real_root === false) return $no('no such item');
+  if (strpos($real, $real_root . '/') !== 0) return $no('the item resolves outside the folder');
+  $budget = PHP_INT_MAX;
+  $it = item($rel, $path, $budget);
+  if (!$it) return $no('no such item');
+  $age = time() - $it['newest'];
+  if ($age < $conf['min_age'] * 86400) return $no(sprintf('changed %.1f days ago (minimum %d)', $age / 86400, $conf['min_age']));
+  if (!rm_tree($path)) return $no('removing it failed partway: ' . (error_get_last()['message'] ?? 'unknown error'));
+  return ['deleted' => true, 'bytes' => $it['bytes'], 'files' => $it['files']];
+}
+
+function downloads(): array {
+  $out = [];
+  foreach (parse_conf() as $c) {
+    ['root' => $root, 'depth' => $depth] = $c;
     $r = ['root' => $root, 'depth' => $depth, 'items' => [], 'truncated' => false, 'error' => null];
     if (!is_dir($root)) { $r['error'] = 'not a directory'; $out[] = $r; continue; }
     $budget = MAX_WALK;
@@ -136,6 +186,20 @@ function downloads(): array {
     $out[] = $r;
   }
   return $out;
+}
+
+// The agent's command: "report" (default) or "delete <base64url of {"root": ..., "path": ...}>".
+$command = trim((string)getenv('SSH_ORIGINAL_COMMAND'));
+if (preg_match('/^delete ([A-Za-z0-9_-]+={0,2})$/', $command, $m)) {
+  $args = json_decode((string)base64_decode(strtr($m[1], '-_', '+/'), true), true);
+  $ok = is_array($args) && is_string($args['root'] ?? null) && is_string($args['path'] ?? null);
+  echo json_encode($ok ? delete_item($args['root'], $args['path']) : ['deleted' => false, 'reason' => 'bad arguments'],
+                   JSON_UNESCAPED_SLASHES), "\n";
+  exit;
+}
+if ($command !== '' && $command !== 'report') {
+  echo json_encode(['error' => 'unknown command']), "\n";
+  exit(1);
 }
 
 $schedule = json_decode((string)@file_get_contents(BASE . '/schedule.json'), true);

@@ -29,6 +29,18 @@ def _list(name: str, default: str = "") -> list[str]:
     return [p.strip() for p in raw.replace("\n", ",").split(",") if p.strip()]
 
 
+def _arr_buses(name: str) -> dict[str, str]:
+    """name=url pairs; the name is the assistant's tool prefix for that arr agent (mcp__<name>__...)."""
+    out = {}
+    for part in _list(name):
+        key, _, url = part.partition("=")
+        key, url = key.strip(), url.strip()
+        if not re.fullmatch(r"[a-z0-9_]+", key) or not url.startswith(("http://", "https://")):
+            raise SystemExit(f"{name}: {part!r} is not name=http(s)://host:port/mcp")
+        out[key] = url
+    return out
+
+
 def _regex(name: str) -> list[str]:
     """One regex (agent.env holds one line per setting; join alternatives with |), checked at startup."""
     raw = os.environ.get(name, "").strip()
@@ -171,6 +183,13 @@ class Config:
     # Download folders, from the same SSH report (folders are set in downloads.conf on Unraid)
     downloads_stale_days: float = 7.0  # an item unchanged this long is reported once; 0 = off
     downloads_ignore: list[str] = field(default_factory=list)  # regex over "<category>/<item>" paths
+    downloads_delete: bool = False  # delete stale items nothing tracks (else report "would delete")
+    arr_buses: dict[str, str] = field(default_factory=dict)  # arr agent name (Hermes prefix) -> bus URL
+    qbit_url: str = ""  # qBittorrent Web UI; empty = torrents can't be told apart, so nothing is deleted
+    qbit_username: str = ""  # optional: not needed when the Web UI skips auth for this subnet
+    qbit_password: str = ""
+    assistant_url: str = ""  # webhook in the assistant's channel, for arr-tracked items
+    assistant_user_id: str = ""  # the assistant's Discord user ID (mentioned)
 
     # LLM diagnosis via OpenCode Go
     opencode_api_key: str = ""
@@ -208,6 +227,12 @@ class Config:
         if not url or not key:
             raise SystemExit("UNRAIDCLAW_URL and UNRAIDCLAW_API_KEY are required")
         patterns = _list("SYSLOG_PATTERNS")  # comma-separated; replaces the defaults when set
+        assistant_url = os.environ.get("ASSISTANT_URL", "").strip()
+        assistant_id = os.environ.get("ASSISTANT_USER_ID", "").strip()
+        if bool(assistant_url) != bool(assistant_id):
+            raise SystemExit("ASSISTANT_URL and ASSISTANT_USER_ID go together: set both or neither")
+        if assistant_id and not assistant_id.isdigit():
+            raise SystemExit("ASSISTANT_USER_ID must be a Discord user ID (digits only)")
         return cls(
             mcp_url=url,
             mcp_api_key=key,
@@ -256,6 +281,13 @@ class Config:
             userscripts_max_runtime_hours=_float("USERSCRIPTS_MAX_RUNTIME_HOURS", 12.0),
             downloads_stale_days=_float("DOWNLOADS_STALE_DAYS", 7.0),
             downloads_ignore=_regex("DOWNLOADS_IGNORE"),
+            downloads_delete=_bool("DOWNLOADS_DELETE", False),
+            arr_buses=_arr_buses("ARR_BUSES"),
+            qbit_url=os.environ.get("QBIT_URL", "").strip(),
+            qbit_username=os.environ.get("QBIT_USERNAME", "").strip(),
+            qbit_password=os.environ.get("QBIT_PASSWORD", ""),
+            assistant_url=assistant_url,
+            assistant_user_id=assistant_id,
             opencode_api_key=os.environ.get("OPENCODE_API_KEY", "").strip(),
             server_notes=os.environ.get("SERVER_NOTES", "").strip(),
             opencode_model=os.environ.get("OPENCODE_MODEL", "").strip() or "glm-5.3",

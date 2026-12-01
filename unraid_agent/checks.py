@@ -21,7 +21,7 @@ from .findings import Finding
 from .graphql import GraphQLError, UnraidGraphQL
 from .mcp import MCPClient, MCPError, ToolError
 from .state import State
-from . import downloads, userscripts
+from . import cleanup, downloads, tracking, userscripts
 
 log = logging.getLogger(__name__)
 
@@ -540,4 +540,15 @@ class Checks:
             self.unchecked += [userscripts.PREFIX, downloads.PREFIX]
             return [Finding("userscripts:unreachable", f"Can't read the User Scripts and downloads status from Unraid over SSH: "
                             f"{str(exc).rstrip('.')}. If the key isn't installed yet, run deploy/install-userscripts-access.sh.")]
-        return userscripts.check(report, self.cfg) + downloads.check(report, self.cfg)
+        out = userscripts.check(report, self.cfg) + downloads.check(report, self.cfg)
+        items = downloads.stale(report, self.cfg)
+        if items:
+            def delete(root: str, path: str) -> dict:
+                return userscripts.delete_item(self.cfg.userscripts_host, key, key + ".known_hosts", root, path)
+
+            def post(text: str) -> bool:
+                return cleanup.post_mention(self.cfg.assistant_url, self.cfg.assistant_user_id, text)
+
+            out += cleanup.handle(items, tracking.gather(self.cfg), self.cfg, self.state, float(report.get("now") or 0),
+                                  delete, post)
+        return out
