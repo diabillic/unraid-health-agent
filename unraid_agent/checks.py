@@ -85,6 +85,7 @@ class Checks:
         self.parity_disks: int | None = None  # learned from array status; None = unknown
         # Key prefixes of checks whose Unraid API data couldn't be read: their open alerts aren't cleared
         self.unchecked: list[str] = []
+        self.report: dict | None = None  # this cycle's SSH report, for the daily downloads summary
 
     def run(self) -> list[Finding]:
         try:
@@ -540,6 +541,7 @@ class Checks:
             self.unchecked += [userscripts.PREFIX, downloads.PREFIX]
             return [Finding("userscripts:unreachable", f"Can't read the User Scripts and downloads status from Unraid over SSH: "
                             f"{str(exc).rstrip('.')}. If the key isn't installed yet, run deploy/install-userscripts-access.sh.")]
+        self.report = report
         out = userscripts.check(report, self.cfg) + downloads.check(report, self.cfg)
         items = downloads.stale(report, self.cfg)
         if items:

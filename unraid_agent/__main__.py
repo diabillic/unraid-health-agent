@@ -22,7 +22,7 @@ from .graphql import UnraidGraphQL
 from .mcp import MCPClient, MCPError
 from .notify import Notifier
 from .state import State
-from . import updates, userscripts
+from . import summary, updates, userscripts
 
 log = logging.getLogger("unraid_agent")
 
@@ -82,6 +82,10 @@ def run_cycle(cfg: Config, mcp: MCPClient, state: State, notifier: Notifier, run
             updates.run(gql, state, cfg, notifier.outbox, time.time())
         except Exception:
             log.exception("Container update report failed")
+    try:  # the daily downloads list is a separate message too
+        summary.run(checks.report, findings, state, cfg, notifier.outbox, time.time())
+    except Exception:
+        log.exception("Downloads summary failed")
     state.expire("seen", 24 * 30)
     state.expire("escalated", 24 * 7)
     state.save()

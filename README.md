@@ -114,7 +114,7 @@ entry of the folder itself an item. Names starting with `.` are skipped. An item
 hasn't changed for `DOWNLOADS_STALE_DAYS` days is stale (`DOWNLOADS_IGNORE`, one regex over
 `<category>/<item>`, skips items entirely). What happens next depends on who still holds it:
 
-- **qBittorrent has it loaded** (`QBIT_URL`; seeding or paused): left alone, no message.
+- **qBittorrent has it loaded** (`QBIT_URL`; seeding or paused): left alone, no alert.
 - **An arr's queue holds it** (`ARR_BUSES`: each arr agent's `get_queue`, matched on the record's
   output folder or title): the agent @mentions the assistant (`ASSISTANT_URL`, `ASSISTANT_USER_ID`)
   once per item. The assistant checks the import candidates and asks you with buttons: Import,
@@ -128,6 +128,10 @@ If qBittorrent or any arr agent can't be read, nothing is deleted or asked about
 means keep). Deleting goes through the reporter's only write command, which Unraid checks itself:
 the folder must be in `downloads.conf`, the path exactly `depth` levels below it, with no hidden or
 `..` components and no symlinks, and nothing in it changed for `min_age` days (default 7).
+
+**Daily summary:** at `DOWNLOADS_REPORT_HOUR` (8, local time; -1 = off) a separate message lists every
+item with its size, its age, who is using it and when it will be deleted. It is sent even when nothing
+is wrong or the folder is empty. If the folder can't be read for 30 minutes, it says that instead.
 
 Set the folders when installing the key (re-run to change them; leaving `DOWNLOADS_DIRS` unset keeps
 the current list):
@@ -263,6 +267,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `USERSCRIPTS_IGNORE` | optional | Comma-separated User Script names never to report. |
 | `USERSCRIPTS_IGNORE_LINES`, `USERSCRIPTS_EXTRA_ERRORS` | optional | One regex each: log lines that are never errors / extra error patterns. |
 | `DOWNLOADS_STALE_DAYS`, `DOWNLOADS_IGNORE` | optional | [Downloads](#downloads): days before an item is stale (7, 0 = off); one regex of item paths to skip. |
+| `DOWNLOADS_REPORT_HOUR` | optional | [Downloads](#downloads): hour of the daily summary (8, local time; -1 = off). |
 | `DOWNLOADS_DELETE`, `ARR_BUSES`, `QBIT_URL`, `QBIT_USERNAME`, `QBIT_PASSWORD`, `ASSISTANT_URL`, `ASSISTANT_USER_ID` | optional | [Downloads](#downloads): delete untracked stale items; where the arr queues and qBittorrent are read; who asks you about arr-tracked items. |
 | thresholds, `NOTIFICATION_LEVELS`, `TEMP_SENSORS`, `TEMP_GRACE_MINUTES`, `CPU_TEMP_WARN`, `CPU_TEMP_CRIT`, `DOCKER_UPDATES`, `SMART_UNKNOWN_CYCLES`, `INTERVAL_MINUTES`, `RENOTIFY_HOURS`, `OPENCODE_MODEL`, `USERSCRIPTS_GRACE_MINUTES`, `USERSCRIPTS_MAX_RUNTIME_HOURS` | optional | Overrides; see `.env.example` for defaults. |
 
