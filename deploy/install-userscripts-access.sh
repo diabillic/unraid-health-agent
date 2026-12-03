@@ -7,6 +7,9 @@
 #   FROM      the Docker host's address: the only place the key is accepted from
 #   DOWNLOADS_DIRS  optional: download folders the report may list, one per line as "<path> [depth]"
 #             (README "Downloads"). Unset keeps the folders already configured; empty ("") removes them.
+#   SPACE_DIR  optional: the share the daily "what changed" report covers, e.g. /mnt/user/data (README
+#             "Space changes"). Unset keeps what's configured; empty ("") turns the report off.
+#   SPACE_EXCLUDE  optional, with SPACE_DIR: top-level folders to leave out, one per line
 # Unraid's /root/.ssh links to /boot/config/ssh/root, and the reporter lives on the flash drive, so both
 # survive reboots.
 set -euo pipefail
@@ -23,6 +26,14 @@ case "$pub" in ssh-ed25519\ *) ;; *) echo "Couldn't read the agent's public key:
 u "mkdir -p $(dirname $dest) && cat > $dest" < "$here/unraid/userscripts-report.php"
 if [ -n "${DOWNLOADS_DIRS+set}" ]; then
   printf '%s\n' "$DOWNLOADS_DIRS" | u "cat > $(dirname $dest)/downloads.conf"
+fi
+if [ -n "${SPACE_DIR+set}" ]; then
+  conf="$(dirname $dest)/space.conf"
+  if [ -z "$SPACE_DIR" ]; then
+    u "rm -f $conf"
+  else
+    { printf '%s\n' "$SPACE_DIR"; printf '%s\n' "${SPACE_EXCLUDE:-}" | sed -n 's/^\(..*\)$/exclude=\1/p'; } | u "cat > $conf"
+  fi
 fi
 
 line="command=\"/usr/bin/php $dest\",restrict,from=\"$FROM\" $pub"

@@ -22,7 +22,7 @@ from .graphql import UnraidGraphQL
 from .mcp import MCPClient, MCPError
 from .notify import Notifier
 from .state import State
-from . import summary, updates, userscripts
+from . import space, summary, updates, userscripts
 
 log = logging.getLogger("unraid_agent")
 
@@ -86,6 +86,10 @@ def run_cycle(cfg: Config, mcp: MCPClient, state: State, notifier: Notifier, run
         summary.run(checks.report, findings, state, cfg, notifier.outbox, time.time())
     except Exception:
         log.exception("Downloads summary failed")
+    try:  # and so is the daily report of what changed on the share
+        space.run(state, cfg, notifier.outbox, time.time())
+    except Exception:
+        log.exception("Space report failed")
     state.expire("seen", 24 * 30)
     state.expire("escalated", 24 * 7)
     state.save()

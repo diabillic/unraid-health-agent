@@ -184,6 +184,7 @@ class Config:
     downloads_stale_days: float = 7.0  # an item unchanged this long is reported once; 0 = off
     downloads_ignore: list[str] = field(default_factory=list)  # regex over "<category>/<item>" paths
     downloads_report_hour: int = 8  # daily summary of the download folders, local time; -1 = off
+    space_report_hour: int = 8  # daily report of what changed on the share in space.conf, local time; -1 = off
     downloads_delete: bool = False  # delete stale items nothing tracks (else report "would delete")
     arr_buses: dict[str, str] = field(default_factory=dict)  # arr agent name (Hermes prefix) -> bus URL
     qbit_url: str = ""  # qBittorrent Web UI; empty = torrents can't be told apart, so nothing is deleted
@@ -237,6 +238,9 @@ class Config:
         report_hour = _int("DOWNLOADS_REPORT_HOUR", 8)
         if not -1 <= report_hour <= 23:
             raise SystemExit("DOWNLOADS_REPORT_HOUR must be 0 to 23, or -1 for off")
+        space_hour = _int("SPACE_REPORT_HOUR", 8)
+        if not -1 <= space_hour <= 23:
+            raise SystemExit("SPACE_REPORT_HOUR must be 0 to 23, or -1 for off")
         return cls(
             mcp_url=url,
             mcp_api_key=key,
@@ -286,6 +290,7 @@ class Config:
             downloads_stale_days=_float("DOWNLOADS_STALE_DAYS", 7.0),
             downloads_ignore=_regex("DOWNLOADS_IGNORE"),
             downloads_report_hour=report_hour,
+            space_report_hour=space_hour,
             downloads_delete=_bool("DOWNLOADS_DELETE", False),
             arr_buses=_arr_buses("ARR_BUSES"),
             qbit_url=os.environ.get("QBIT_URL", "").strip(),

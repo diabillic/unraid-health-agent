@@ -11,9 +11,15 @@
 // "<path> [depth]". Depth 2 (default) treats each subfolder as a category (tv, movies, ...) and
 // reports the entries inside it; depth 1 reports the folder's own entries. Names starting with "."
 // are skipped. Each item gets its size on disk, file count and newest modification time.
+//
+// The space scan covers the one share in SPACE_CONF (also written by the installer): the path, then
+// "exclude=<top-level folder>" lines. It gives the size on disk and file count of each item inside each
+// top-level folder. A scan that couldn't read something is an error, never a smaller total.
 
 const BASE = '/boot/config/plugins/user.scripts';
 const DOWNLOADS_CONF = '/boot/config/unraid-agent/downloads.conf';
+const SPACE_CONF = '/boot/config/unraid-agent/space.conf';
+const SPACE_SECONDS = 540;   // give up on a space scan after this long
 const MAX_ITEMS = 300;       // per download folder
 const MAX_WALK = 200000;     // directory entries read per download folder
 const TMP = '/tmp/user.scripts';
@@ -188,13 +194,74 @@ function downloads(): array {
   return $out;
 }
 
-// The agent's command: "report" (default) or "delete <base64url of {"root": ..., "path": ...}>".
+// Size on disk and file count of a file or a whole tree, without following links. Throws if any of it
+// can't be read; something deleted during the scan is skipped.
+function space_item(string $path, float $deadline): array {
+  $bytes = $files = 0;
+  $stack = [$path];
+  while ($stack) {
+    if (microtime(true) > $deadline) throw new RuntimeException('the scan took too long');
+    $p = array_pop($stack);
+    $s = @lstat($p);
+    if (!$s) {
+      clearstatcache();
+      if (file_exists(dirname($p)) && !in_array(basename($p), @scandir(dirname($p)) ?: [], true)) continue;
+      throw new RuntimeException('something in it could not be read');
+    }
+    if (($s['mode'] & 0170000) !== 0040000) { $files++; $bytes += $s['blocks'] * 512; continue; }
+    $names = @scandir($p);
+    if ($names === false) {
+      clearstatcache();
+      if (!file_exists($p)) continue;
+      throw new RuntimeException('a folder in it could not be read');
+    }
+    foreach ($names as $e) if ($e !== '.' && $e !== '..') $stack[] = "$p/$e";
+  }
+  return [$bytes, $files];
+}
+
+function space(): array {
+  $conf = @file(SPACE_CONF, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+  $conf = array_values(array_filter(array_map('trim', $conf), fn($l) => $l !== '' && $l[0] !== '#'));
+  if (!$conf) return ['configured' => false];
+  $root = rtrim($conf[0], '/');
+  $skip = ['.', '..', '.zfs'];
+  foreach (array_slice($conf, 1) as $l) if (strncmp($l, 'exclude=', 8) === 0) $skip[] = substr($l, 8);
+  $out = ['configured' => true, 'name' => basename($root), 'now' => time(), 'free' => 0, 'items' => [], 'error' => null];
+  try {
+    $deadline = microtime(true) + SPACE_SECONDS;
+    $tops = @scandir($root);
+    if ($tops === false) throw new RuntimeException('the share is not there');
+    $out['free'] = (int)@disk_free_space($root);
+    foreach (array_diff($tops, $skip) as $top) {
+      $p = "$root/$top";
+      if (is_link($p) || !is_dir($p)) { $out['items'][$top] = space_item($p, $deadline); continue; }
+      $names = @scandir($p);
+      if ($names === false) throw new RuntimeException('a top-level folder could not be read');
+      foreach ($names as $e) {
+        if ($e === '.' || $e === '..') continue;
+        $out['items']["$top/$e"] = space_item("$p/$e", $deadline);
+      }
+    }
+  } catch (RuntimeException $ex) {
+    $out['error'] = $ex->getMessage();
+    $out['items'] = [];
+  }
+  $out['items'] = (object)$out['items'];
+  return $out;
+}
+
+// The agent's command: "report" (default), "space", or "delete <base64url of {"root": ..., "path": ...}>".
 $command = trim((string)getenv('SSH_ORIGINAL_COMMAND'));
 if (preg_match('/^delete ([A-Za-z0-9_-]+={0,2})$/', $command, $m)) {
   $args = json_decode((string)base64_decode(strtr($m[1], '-_', '+/'), true), true);
   $ok = is_array($args) && is_string($args['root'] ?? null) && is_string($args['path'] ?? null);
   echo json_encode($ok ? delete_item($args['root'], $args['path']) : ['deleted' => false, 'reason' => 'bad arguments'],
                    JSON_UNESCAPED_SLASHES), "\n";
+  exit;
+}
+if ($command === 'space') {
+  echo json_encode(space(), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), "\n";
   exit;
 }
 if ($command !== '' && $command !== 'report') {

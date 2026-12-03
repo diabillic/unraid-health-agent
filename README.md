@@ -137,6 +137,34 @@ Set the folders when installing the key (re-run to change them; leaving `DOWNLOA
 the current list):
 `DOWNLOADS_DIRS=/mnt/cache/appdata/downloads UNRAID=... PVE=... VM=... FROM=... deploy/install-userscripts-access.sh`
 
+## Space changes
+
+A daily message shows what was added to or removed from one share, and the space that used or freed:
+
+```
+💾 Data share: +48.2 GB since Dec 2, 8:00 AM
+51.0 TB free
+Added: 61.4 GB
+• movies: `Some Movie (2026)` · +28.1 GB, new
+• tv: `Some Show` · +14.6 GB, 6 more files
+Freed: 13.2 GB
+• tv: `Old Show` · −13.2 GB, removed
+```
+
+At `SPACE_REPORT_HOUR` (8, local time; -1 = off) the agent asks the reporter for a size per item inside
+each top-level folder and compares it with the list from the last report. The 10 biggest changes each
+way are listed and the rest added up. The first report only says that tracking started; a quiet day
+says "no changes". Figures are net per item, so a replaced file shows only the difference, a rename
+shows as one item removed and one added, and a file added and deleted between two reports doesn't show.
+
+If the share is missing or empty, or any of it can't be read, nothing is compared: after 30 minutes the
+message says it couldn't be read, and the next report covers that day too. The same goes for a message
+that couldn't be sent.
+
+The share and the top-level folders to leave out are set on Unraid in
+`/boot/config/unraid-agent/space.conf` (the agent can't choose them; without the file the report is off):
+`SPACE_DIR=/mnt/user/data SPACE_EXCLUDE=personal UNRAID=... PVE=... VM=... FROM=... deploy/install-userscripts-access.sh`
+
 ## unraidclaw prerequisites
 
 Reference: [emaspa/unraidclaw](https://github.com/emaspa/unraidclaw) (built against v0.1.37).
