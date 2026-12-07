@@ -41,14 +41,6 @@ def test_threshold_ignore_and_off():
     assert d.stale(r, cfg(downloads_stale_days=0)) == []
 
 
-def test_category_days_override_the_default():
-    r = report(item("music/Album", 1.5), item("torrents/game.nup", 1.5), item("tv/Show", 8))
-    c = cfg(downloads_category_days={"music": 1.0})
-    assert [s.path for s in d.stale(r, c)] == ["music/Album", "tv/Show"]
-    assert (d.stale_limit("music/Album", c), d.stale_limit("torrents/x", c), d.stale_limit("music", c)) == (1, 7, 7)
-    assert [s.path for s in d.stale(r, cfg(downloads_category_days={"music": 0.0}))] == ["tv/Show"]  # 0 = off
-
-
 def test_item_finding_text():
     s = d.stale(report(item("tv/Show.S01", 8, files=11)), cfg())[0]
     f = d.item_finding(s, "Nothing tracks it.")
@@ -122,13 +114,6 @@ def test_config_parses_cleanup_settings(monkeypatch):
     assert c.downloads_delete is True and c.qbit_url == "http://q:8080"
     assert c.arr_buses == {"sonarr": "http://h:8765/mcp", "radarr4k": "http://h2:8770/mcp"}
     assert (c.assistant_url, c.assistant_user_id) == ("https://hook", "123")
-    assert c.downloads_category_days == {}
-    monkeypatch.setenv("DOWNLOADS_CATEGORY_DAYS", "music=1, books=2.5")
-    assert Config.from_env().downloads_category_days == {"music": 1.0, "books": 2.5}
-    monkeypatch.setenv("DOWNLOADS_CATEGORY_DAYS", "music")
-    with pytest.raises(SystemExit):
-        Config.from_env()
-    monkeypatch.setenv("DOWNLOADS_CATEGORY_DAYS", "")
     monkeypatch.setenv("ARR_BUSES", "Bad Name=http://x")
     with pytest.raises(SystemExit):
         Config.from_env()

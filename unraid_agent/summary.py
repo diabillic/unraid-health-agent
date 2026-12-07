@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from . import tracking
-from .downloads import PREFIX, size, stale_limit
+from .downloads import PREFIX, size
 from .findings import Finding
 from .notice import Message, Outbox, Section
 from .tracking import Tracking
@@ -38,8 +38,8 @@ def _status(item: dict, days: float, track: Tracking, cfg: Any, tz: Any) -> str:
         return "ignored (DOWNLOADS_IGNORE)"
     if track.failed:
         return f"couldn't check {', '.join(track.failed)}, so it won't be deleted"
-    limit = stale_limit(path, cfg)
-    if not cfg.downloads_delete or cfg.downloads_stale_days <= 0 or limit <= 0:
+    limit = cfg.downloads_stale_days
+    if not cfg.downloads_delete or limit <= 0:
         return "nothing is using it"
     if days >= limit:
         return f"nothing is using it, past the {limit:g}-day limit, not deleted"

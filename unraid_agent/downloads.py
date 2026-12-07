@@ -37,14 +37,8 @@ def size(n: float) -> str:
     return f"{n:.1f} TB"
 
 
-def stale_limit(path: str, cfg: Any) -> float:
-    """Days before an item is stale: its category's DOWNLOADS_CATEGORY_DAYS, else DOWNLOADS_STALE_DAYS."""
-    category = path.split("/", 1)[0] if "/" in path else None
-    return cfg.downloads_category_days.get(category, cfg.downloads_stale_days)
-
-
 def stale(report: dict, cfg: Any) -> list[Stale]:
-    """Items unchanged for their stale limit (0 = off), minus DOWNLOADS_IGNORE matches."""
+    """Items unchanged for downloads_stale_days, minus DOWNLOADS_IGNORE matches."""
     if cfg.downloads_stale_days <= 0:
         return []
     now = float(report.get("now") or 0)
@@ -60,8 +54,7 @@ def stale(report: dict, cfg: Any) -> list[Stale]:
                 continue
             newest = float(item.get("newest") or now)
             days = (now - newest) / 86400
-            limit = stale_limit(rel, cfg)
-            if limit > 0 and days >= limit:
+            if days >= cfg.downloads_stale_days:
                 out.append(Stale(root, rel, rel.rsplit("/", 1)[-1], int(item.get("bytes") or 0),
                                  int(item.get("files") or 0), newest, days))
     return out
