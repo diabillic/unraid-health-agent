@@ -53,6 +53,20 @@ def _regex(name: str) -> list[str]:
     return [raw]
 
 
+def _days(name: str) -> dict[str, float]:
+    """"music=1,books=2.5" -> {"music": 1.0, "books": 2.5}"""
+    out = {}
+    for part in _list(name):
+        key, _, days = part.partition("=")
+        try:
+            out[key.strip()] = float(days)
+        except ValueError:
+            raise SystemExit(f"{name}: {part!r} is not category=days") from None
+        if not re.fullmatch(r"[\w.-]+", key.strip()):
+            raise SystemExit(f"{name}: {part!r} is not category=days")
+    return out
+
+
 def _pairs(name: str) -> dict[str, str]:
     """"wizarr=wizarrrr/wizarr,seerr=seerr-team/seerr" -> {"wizarr": "wizarrrr/wizarr", ...}"""
     out = {}
@@ -182,6 +196,7 @@ class Config:
     userscripts_max_runtime_hours: float = 12.0
     # Download folders, from the same SSH report (folders are set in downloads.conf on Unraid)
     downloads_stale_days: float = 7.0  # an item unchanged this long is reported once; 0 = off
+    downloads_category_days: dict[str, float] = field(default_factory=dict)  # per-category stale days
     downloads_ignore: list[str] = field(default_factory=list)  # regex over "<category>/<item>" paths
     downloads_report_hour: int = 8  # daily summary of the download folders, local time; -1 = off
     space_report_hour: int = 8  # daily report of what changed on the share in space.conf, local time; -1 = off
@@ -288,6 +303,7 @@ class Config:
             userscripts_grace_minutes=max(1, _int("USERSCRIPTS_GRACE_MINUTES", 15)),
             userscripts_max_runtime_hours=_float("USERSCRIPTS_MAX_RUNTIME_HOURS", 12.0),
             downloads_stale_days=_float("DOWNLOADS_STALE_DAYS", 7.0),
+            downloads_category_days=_days("DOWNLOADS_CATEGORY_DAYS"),
             downloads_ignore=_regex("DOWNLOADS_IGNORE"),
             downloads_report_hour=report_hour,
             space_report_hour=space_hour,

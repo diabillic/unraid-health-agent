@@ -92,6 +92,12 @@ def test_untracked_item_shows_when_it_will_be_deleted():
     assert "deleted Dec 08 unless it changes" in text(report(item("tv/Show", 1))).markdown()
 
 
+def test_category_days_set_the_delete_date():
+    body = text(report(item("music/Album", 0.5), item("torrents/x", 1)), downloads_category_days={"music": 1.0}).markdown()
+    assert "`music/Album` · 2.0 GB · unchanged 0 d · nothing is using it, deleted Dec 02 unless it changes" in body
+    assert "deleted Dec 08 unless it changes" in body
+
+
 def test_no_delete_date_when_deleting_is_off():
     body = text(report(item("tv/Show", 1)), downloads_delete=False).markdown()
     assert "deleted" not in body and "nothing is using it" in body

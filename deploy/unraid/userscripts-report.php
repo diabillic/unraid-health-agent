@@ -113,7 +113,8 @@ function item(string $rel, string $path, int &$budget): ?array {
   return $it;
 }
 
-// downloads.conf: "<path> [1|2] [min_age=N]" per line; the trailing tokens are optional, in any order.
+// downloads.conf: "<path> [1|2] [min_age=N] [min_age:<category>=N ...]" per line; the trailing tokens are
+// optional, in any order. min_age:<category> sets the minimum for one category (the first level at depth 2).
 function parse_conf(): array {
   $out = [];
   foreach (@file(DOWNLOADS_CONF, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
@@ -121,11 +122,14 @@ function parse_conf(): array {
     if ($line === '' || $line[0] === '#') continue;
     $depth = 2;
     $min_age = 7;
-    while (preg_match('/^(.*\S)\s+([12]|min_age=(\d+))$/', $line, $m)) {
+    $categories = [];
+    while (preg_match('/^(.*\S)\s+([12]|min_age=(\d+)|min_age:([\w.-]+)=(\d+))$/', $line, $m)) {
       $line = $m[1];
-      if (isset($m[3]) && $m[3] !== '') $min_age = (int)$m[3]; else $depth = (int)$m[2];
+      if (isset($m[4]) && $m[4] !== '') $categories[$m[4]] = (int)$m[5];
+      elseif (isset($m[3]) && $m[3] !== '') $min_age = (int)$m[3];
+      else $depth = (int)$m[2];
     }
-    $out[] = ['root' => rtrim($line, '/'), 'depth' => $depth, 'min_age' => $min_age];
+    $out[] = ['root' => rtrim($line, '/'), 'depth' => $depth, 'min_age' => $min_age, 'categories' => $categories];
   }
   return $out;
 }
@@ -163,7 +167,8 @@ function delete_item(string $root, string $rel): array {
   $it = item($rel, $path, $budget);
   if (!$it) return $no('no such item');
   $age = time() - $it['newest'];
-  if ($age < $conf['min_age'] * 86400) return $no(sprintf('changed %.1f days ago (minimum %d)', $age / 86400, $conf['min_age']));
+  $min_age = $conf['depth'] === 2 ? ($conf['categories'][$parts[0]] ?? $conf['min_age']) : $conf['min_age'];
+  if ($age < $min_age * 86400) return $no(sprintf('changed %.1f days ago (minimum %d)', $age / 86400, $min_age));
   if (!rm_tree($path)) return $no('removing it failed partway: ' . (error_get_last()['message'] ?? 'unknown error'));
   return ['deleted' => true, 'bytes' => $it['bytes'], 'files' => $it['files']];
 }

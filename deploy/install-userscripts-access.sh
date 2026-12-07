@@ -5,7 +5,8 @@
 #   PVE       Proxmox node of the Docker host's VM
 #   VM        the Docker host's VM, where the agent's container runs
 #   FROM      the Docker host's address: the only place the key is accepted from
-#   DOWNLOADS_DIRS  optional: download folders the report may list, one per line as "<path> [depth]"
+#   DOWNLOADS_DIRS  optional: download folders the report may list, one per line as
+#             "<path> [depth] [min_age=N] [min_age:<category>=N ...]"
 #             (README "Downloads"). Unset keeps the folders already configured; empty ("") removes them.
 #   SPACE_DIR  optional: the share the daily "what changed" report covers, e.g. /mnt/user/data (README
 #             "Space changes"). Unset keeps what's configured; empty ("") turns the report off.
